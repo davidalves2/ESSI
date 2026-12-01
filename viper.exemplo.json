@@ -1,0 +1,18 @@
+{
+  "dataset_root": "~/fiftyone/kitti/train",
+  "drive_mapping": "dados/kitti-devkit/mapping",
+  "weights": "dados/modelos/yolov8n.pt",
+  "output": "resultados/viper",
+  "adapter": "yolo",
+  "seed": 42,
+  "device": "cpu",
+  "resolutions": [640, 320],
+  "confidence": 0.25,
+  "ap_confidence": 0.001,
+  "roi": [[0.38, 0.55], [0.62, 0.55], [0.9, 1.0], [0.1, 1.0]],
+  "limit": 200,
+  "epochs": 1,
+  "batch": 1,
+  "training_budget_seconds": 3600,
+  "mlflow": true
+}

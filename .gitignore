@@ -1,0 +1,13 @@
+__pycache__/
+.pytest_cache/
+.venv/
+/resultados/
+/runs_viper/
+/resultados_kitti/
+mlruns/
+mlartifacts/
+mlflow.db*
+dados/
+*.pt
+*.onnx
+viper.local.json

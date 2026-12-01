@@ -83,15 +83,43 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--imagens", type=int, default=100)
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--pesos", default="yolov8n.pt")
+    parser.add_argument("--pesos", default="dados/modelos/yolov8n.pt")
     parser.add_argument("--resolucao", type=int, default=640)
     parser.add_argument("--device", choices=["cpu", "cuda:0"], default="cpu")
-    parser.add_argument("--saida", type=Path, default=Path("resultados_kitti"))
+    parser.add_argument("--saida", type=Path, default=Path("resultados/kitti"))
+    parser.add_argument("--mlflow", action="store_true", help="Registar a avaliação no MLflow")
+    parser.add_argument("--experimento", default="kitti-yolo")
     args = parser.parse_args()
 
     if args.device == "cuda:0" and not torch.cuda.is_available():
         parser.error("A GPU CUDA não está disponível neste ambiente.")
 
+    if args.mlflow:
+        import mlflow
+
+        mlflow.set_experiment(args.experimento)
+        with mlflow.start_run() as run:
+            args.saida = args.saida / run.info.run_id
+            print(f"MLflow run {run.info.run_id}")
+            mlflow.log_params({
+                "dataset": "KITTI train", "imagens": args.imagens, "seed": args.seed,
+                "pesos": args.pesos, "resolucao": args.resolucao, "device": args.device,
+                "confianca_minima": 0.25, "iou_correspondencia": 0.50, "batch": 1,
+            })
+            resumo = executar_avaliacao(args, parser)
+            for nome in ("por_imagem.csv", "resumo.json"):
+                mlflow.log_artifact(str(args.saida / nome))
+            metricas = (
+                "carros_anotados", "vp", "fp", "fn", "previsoes_ignoradas", "precisao",
+                "recall", "tempo_medio_ms_por_imagem", "tempo_total_avaliacao_s",
+                "pico_ram_processo_amostrado_mib", "pico_gpu_alocado_pytorch_mib",
+            )
+            mlflow.log_metrics({k: resumo[k] for k in metricas if resumo[k] is not None})
+    else:
+        executar_avaliacao(args, parser)
+
+
+def executar_avaliacao(args, parser):
     dataset = foz.load_zoo_dataset("kitti", split="train")
     # Usar o nome da imagem permite repetir a seleção noutra máquina.
     caminhos = sorted(dataset.values("filepath"), key=lambda p: Path(p).name)
@@ -190,6 +218,7 @@ def main():
     texto = json.dumps(resumo, indent=2, ensure_ascii=False)
     (args.saida / "resumo.json").write_text(texto, encoding="utf-8")
     print(texto)
+    return resumo
 
 
 if __name__ == "__main__":

@@ -1,0 +1,12 @@
+fiftyone==1.22.1
+mlflow==3.18.0
+numpy==2.4.4
+onnx==1.23.2
+onnxruntime==1.32.0
+opencv-python==4.14.0.94
+opencv-python-headless==4.14.0.94
+Pillow==12.3.0
+psutil==7.2.2
+torch==2.15.0
+torchvision==0.29.2
+ultralytics==8.4.220
