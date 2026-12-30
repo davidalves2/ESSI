@@ -1,0 +1,31 @@
+name: Testes
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  testes:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      # Os testes usam dados sintéticos e um modelo a fingir, por isso não
+      # precisam do KITTI, do PyTorch nem do YOLO. O requirements.txt fixa as versões.
+      - name: Instalar as dependências dos testes
+        shell: bash
+        run: grep -iE '^(pillow|psutil)==' requirements.txt | tr -d '\r' > requisitos-ci.txt && python -m pip install -r requisitos-ci.txt
+      - name: Correr os testes
+        run: python -m unittest discover -s tests -v

@@ -14,5 +14,6 @@
   "epochs": 1,
   "batch": 1,
   "training_budget_seconds": 3600,
+  "pedestrian_recall_threshold": null,
   "mlflow": true
 }
