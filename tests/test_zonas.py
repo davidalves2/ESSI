@@ -18,7 +18,7 @@ class ZonasTest(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.raiz = Path(temp.name)
+        self.raiz = Path(temp.name).resolve()  # No Windows, o TEMP pode vir com nomes abreviados.
 
     def test_usa_so_a_validacao_e_uma_previsao_por_imagem(self):
         config = ler_config(self.raiz)
