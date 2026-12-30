@@ -50,6 +50,7 @@ class PipelineTest(unittest.TestCase):
         config.write_text(json.dumps({
             "dataset_root": ".", "drive_mapping": "drive.csv", "weights": "base.pt", "mlflow": False,
             "roi": [[0, 0], [1, 0], [1, 1], [0, 1]], "resolutions": [64, 32],
+            "pedestrian_recall_threshold": 0.9,
         }), encoding="utf-8")
         self.config = viper.config_from(config)
 

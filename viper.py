@@ -21,7 +21,7 @@ import time
 from uuid import uuid4
 
 from viper_data import annotations, load_manifest, prepare_dataset, verify_training_data
-from viper_metrics import avaliar, decisao_paragem, validar_roi
+from viper_metrics import avaliar, decisao_paragem, intervalo_wilson, validar_roi
 from viper_model import OnnxDetector, UnreadableImage, load_detector, verify_detection_parity
 
 
@@ -82,6 +82,7 @@ def config_from(path):
         "resolutions": [640, 320], "confidence": 0.25, "ap_confidence": 0.001,
         "epochs": 1, "batch": 1, "training_budget_seconds": 3600,
         "limit": None, "experiment": "viper-kitti-2d", "mlflow": True,
+        "pedestrian_recall_threshold": None,
     }
     if not isinstance(config, dict) or not required <= config.keys():
         raise ValueError(f"A configuração deve incluir {', '.join(sorted(required))}.")
@@ -115,6 +116,9 @@ def config_from(path):
         raise ValueError("ap_confidence deve ser menor ou igual a confidence.")
     if type(config["mlflow"]) is not bool:
         raise ValueError("mlflow: use true ou false.")
+    threshold = config["pedestrian_recall_threshold"]
+    if threshold is not None and (type(threshold) not in (float, int) or not 0 < threshold <= 1):
+        raise ValueError("pedestrian_recall_threshold: indique um valor entre 0 (exclusivo) e 1, ou null.")
     validar_roi(config["roi"])
     return config
 
@@ -286,6 +290,92 @@ def approval_reasons(baseline, candidate):
     return reasons
 
 
+def threshold_reasons(config, candidate):
+    """Limiar absoluto do RNF-06: sem valor definido, avalia-se mas não se aprova."""
+    # As execuções anteriores a este campo não o têm na configuração.
+    threshold, observed = config.get("pedestrian_recall_threshold"), candidate["recall_peoes_roi"]
+    if threshold is None:
+        return ["Defina pedestrian_recall_threshold na configuração antes de aprovar um modelo."]
+    if observed is not None and observed < threshold:
+        return [f"recall_peoes_roi = {observed:.4f}, abaixo do limiar {threshold}."]
+    return []  # A falta de medição já é recusada por approval_reasons.
+
+
+def load_zones(path):
+    zones = read_json(path)
+    if not isinstance(zones, dict) or len(zones) < 2:
+        raise ValueError(f"{path}: indique pelo menos duas zonas, no formato nome: polígono.")
+    for name, roi in zones.items():
+        try:
+            validar_roi(roi)
+        except ValueError as exc:
+            raise ValueError(f"Zona {name}: {exc}") from exc
+    return zones
+
+
+def compare_zones(config, zones):
+    """Compara zonas de paragem com a baseline, só na validação e sem treinar.
+
+    Prepara os dados como uma execução normal, para a divisão ser a mesma. O
+    detetor corre uma vez por imagem; só a contagem se repete para cada zona.
+    """
+    root, initial = Path(config["dataset_root"]), Path(config["weights"])
+    ensure_weight(initial)
+    with tempfile.TemporaryDirectory(prefix="viper-zonas-") as temp:
+        data_dir = Path(temp) / "dados"
+        prepare_dataset(root, Path(config["drive_mapping"]), data_dir, config["seed"], config["limit"])
+        manifest = load_manifest(data_dir / "manifest.json", root)
+        manifest_hash = sha256(data_dir / "manifest.json")
+    resolution = config["resolutions"][0]
+    model = detector(config, initial, resolution, baseline=True)
+    rows = evaluate_set(model, manifest, root, "val", config)["por_imagem"]
+    items = [{"id": r["id"], "width": r["width"], "height": r["height"], "detections": r["deteccoes"]} for r in rows]
+    predictions = {r["id"]: r["previsoes"] for r in rows}
+    results = {}
+    for name, roi in zones.items():
+        metrics = avaliar(items, predictions, roi, confianca=config["confidence"])
+        recall, support = metrics["recall_peoes_roi"], metrics["suporte_peoes_roi"]
+        seen = round(recall * support) if support else 0
+        results[name] = {
+            "roi": roi, "peoes_na_zona": support, "peoes_vistos": seen, "recall_peoes_roi": recall,
+            "margem_erro_95": intervalo_wilson(seen, support),
+            # Arredondado para baixo, para a própria baseline cumprir o limiar.
+            "pedestrian_recall_threshold": math.floor(recall * 10000) / 10000 if recall else None,
+            **{key: metrics[key] for key in ("taxa_paragens_falhadas", "suporte_paragens",
+                                             "taxa_paragens_desnecessarias", "suporte_sem_paragem",
+                                             "decisoes_em_falta")},
+        }
+    report = {
+        "schema": 1, "timestamp": datetime.now(timezone.utc).isoformat(), "split": "val", "imagens": len(items),
+        "resolution": resolution, "config": config, "manifest_sha256": manifest_hash,
+        "weights_sha256": sha256(initial), "source": provenance(), "zonas": results,
+    }
+    folder = Path(config["output"]).parent / "zonas"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{uuid4().hex}.json"
+    write_json(path, report)
+    return path
+
+
+def print_zones(report):
+    def percent(value):
+        return "sem dados" if value is None else f"{value:.1%}"
+
+    print(f"Baseline em {report['imagens']} imagens de validação. As imagens de teste não foram usadas.\n")
+    print(f"{'Zona':<14}{'Peões vistos':>14}{'Recall':>11}{'Margem 95 %':>18}{'Par. falhadas':>15}"
+          f"{'Par. desnec.':>14}{'Limiar':>9}")
+    for name, zone in report["zonas"].items():
+        margin = zone["margem_erro_95"]
+        margin = f"{margin[0]:.1%} a {margin[1]:.1%}" if margin else "sem dados"
+        seen = f"{zone['peoes_vistos']} de {zone['peoes_na_zona']}"
+        threshold = zone["pedestrian_recall_threshold"]
+        print(f"{name:<14}{seen:>14}{percent(zone['recall_peoes_roi']):>11}{margin:>18}"
+              f"{percent(zone['taxa_paragens_falhadas']):>15}{percent(zone['taxa_paragens_desnecessarias']):>14}"
+              f"{'-' if threshold is None else threshold:>9}")
+    print("\nCopie para a configuração a roi e o pedestrian_recall_threshold da zona escolhida,"
+          "\ne mantenha seed, limit, resolutions e confidence.")
+
+
 def workflow(directory, config, initial, tracker, *, pilot=False):
     root = Path(config["dataset_root"])
     data_dir = directory / "dados"
@@ -357,7 +447,7 @@ def workflow(directory, config, initial, tracker, *, pilot=False):
     monitor(directory, "baseline_teste", baseline_test, baseline_val["latencia_media_ms"])
     monitor(directory, "candidato_teste", candidate_test,
             evaluations[selected["validation"]]["metrics"]["latencia_media_ms"])
-    refusal = approval_reasons(baseline_test, candidate_test)
+    refusal = approval_reasons(baseline_test, candidate_test) + threshold_reasons(config, candidate_test)
     report = {
         "schema": 1, "run_id": directory.name, "purpose": "Avaliação académica offline de deteção 2D e regra ROI",
         "dataset": "KITTI Object Detection 2D", "manifest": "dados/manifest.json", "manifest_sha256": manifest_hash,
@@ -456,6 +546,7 @@ def review(directory, author, reason, *, approve):
         if approve:
             blockers.extend(approval_reasons(report["evaluation"]["baseline_teste"]["metrics"],
                                              report["evaluation"]["candidato_teste"]["metrics"]))
+            blockers.extend(threshold_reasons(report["config"], report["evaluation"]["candidato_teste"]["metrics"]))
         state = "recusada" if blockers else ("aprovada" if approve else "rejeitada")
         event_path = directory / f"revisao-{uuid4().hex}.json"
         decision = {"state": state, "author": author, "reason": reason, "blockers": blockers,
@@ -546,6 +637,9 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     for command in ("run", "pilot"):
         commands.add_parser(command).add_argument("config", type=Path)
+    sub = commands.add_parser("zones")
+    sub.add_argument("config", type=Path)
+    sub.add_argument("zones", type=Path)
     for command in ("approve", "reject", "export", "history"):
         sub = commands.add_parser(command)
         sub.add_argument("directory", type=Path)
@@ -556,6 +650,10 @@ def main():
     try:
         if args.command in ("run", "pilot"):
             start(config_from(args.config), pilot=args.command == "pilot")
+        elif args.command == "zones":
+            path = compare_zones(config_from(args.config), load_zones(args.zones))
+            print_zones(read_json(path))
+            print(f"Resultado guardado em {path}")
         elif args.command in ("approve", "reject"):
             review(args.directory, args.autor, args.motivo, approve=args.command == "approve")
         elif args.command == "export":

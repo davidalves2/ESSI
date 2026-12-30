@@ -1,7 +1,7 @@
 """Avaliação de deteções 2D e da decisão de paragem do VIPER."""
 
 from collections import Counter
-from math import isfinite
+from math import isfinite, sqrt
 from numbers import Real
 from statistics import mean
 
@@ -178,6 +178,17 @@ def _ap(previsoes, limiar, suporte):
 
 def _razao(numerador, denominador):
     return numerador / denominador if denominador else None
+
+
+def intervalo_wilson(acertos, total, z=1.96):
+    """Margem de erro de uma proporção (95 % por omissão), adequada a amostras pequenas."""
+    if not total:
+        return None
+    proporcao = acertos / total
+    centro = proporcao + z * z / (2 * total)
+    margem = z * sqrt(proporcao * (1 - proporcao) / total + z * z / (4 * total * total))
+    escala = 1 + z * z / total
+    return max(0.0, (centro - margem) / escala), min(1.0, (centro + margem) / escala)
 
 
 def _registo_imagem(imagem, previsoes, roi, confianca):
