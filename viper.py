@@ -229,13 +229,20 @@ def log_report(tracker, directory, files, *, location=None):
             tracker.log_artifact(str(directory / name), location)
 
 
-def monitor(directory, name, metrics, reference=None):
+MAX_RECALL_DROP = 0.10
+
+
+def monitor(directory, name, metrics, reference=None, reference_recall=None):
     if metrics["decisoes_em_falta"]:
         record(directory, name, "investigar", reason="Decisões em falta", count=metrics["decisoes_em_falta"])
     latency = metrics["latencia_media_ms"]
     if reference and latency is not None and latency > 1.2 * reference:
         record(directory, name, "investigar", reason="Latência > 120% da referência na validação",
                value=latency, reference=reference)
+    recall = metrics["recall_peoes_roi"]
+    if reference_recall is not None and recall is not None and reference_recall - recall > MAX_RECALL_DROP + 1e-9:
+        record(directory, name, "investigar", reason="Recall de peões na ROI abaixo da referência",
+               value=recall, reference=reference_recall, max_drop=MAX_RECALL_DROP)
 
 
 def train_variant(directory, config, manifest, size, initial, *, pilot=False):
@@ -444,9 +451,11 @@ def workflow(directory, config, initial, tracker, *, pilot=False):
         raise ValueError("Os pesos mudaram após a seleção.")
     baseline_test = evaluate("baseline_teste", weights.name, first_size, "test", baseline=True)
     candidate_test = evaluate("candidato_teste", selected["weights"], selected["resolution"], "test")
-    monitor(directory, "baseline_teste", baseline_test, baseline_val["latencia_media_ms"])
-    monitor(directory, "candidato_teste", candidate_test,
-            evaluations[selected["validation"]]["metrics"]["latencia_media_ms"])
+    selected_val = evaluations[selected["validation"]]["metrics"]
+    monitor(directory, "baseline_teste", baseline_test, baseline_val["latencia_media_ms"],
+            baseline_val["recall_peoes_roi"])
+    monitor(directory, "candidato_teste", candidate_test, selected_val["latencia_media_ms"],
+            selected_val["recall_peoes_roi"])
     refusal = approval_reasons(baseline_test, candidate_test) + threshold_reasons(config, candidate_test)
     report = {
         "schema": 1, "run_id": directory.name, "purpose": "Avaliação académica offline de deteção 2D e regra ROI",
