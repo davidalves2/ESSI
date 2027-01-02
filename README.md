@@ -205,6 +205,15 @@ face à validação (`MAX_RECALL_DROP`, em `viper.py`). Analise o erro ou a carg
 ou a repetição como nova execução. O diretório `resultados/viper/` e a base MLflow
 devem ser conservados em conjunto para auditoria.
 
+### Aplicação Streamlit local
+
+O separador **Inferência baseline** permite carregar uma imagem local e visualizar as deteções, a zona de paragem e a decisão STOP/NO-STOP.
+
+O ficheiro carregado é temporário e removido após a inferência. A aplicação não treina nem envia imagens para serviços externos. Cada inferência cria um run local com events.jsonl e esultado.json.
+
+O separador **Execuções e eventos** resume os runs existentes, incluindo o nome da imagem, decisão, latência, métricas e eventos investigar.
+
+Descrição das secções do relatório: [elatorio.md](relatorio.md).
 ### Demonstração controlada de falhas
 
 ```shell
