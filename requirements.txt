@@ -10,3 +10,4 @@ psutil==7.2.2
 torch==2.15.0
 torchvision==0.29.2
 ultralytics==8.4.220
+streamlit>=1.43.2,<2.0
